@@ -1,0 +1,73 @@
+
+name: Product Service CI
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "services/product-service/**"
+      - ".github/workflows/product-service-ci.yml"
+  pull_request:
+    branches: [master]
+    paths:
+      - "services/product-service/**"
+      - ".github/workflows/product-service-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    name: Test and Build Product Service
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: services/product-service/package-lock.json
+
+      - name: Install dependencies
+        working-directory: services/product-service
+        run: npm ci
+
+      - name: Run unit tests
+        working-directory: services/product-service
+        run: npm test
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            -t ecommerce-product-service:${{ github.sha }} \
+            services/product-service
+
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@v0.2.4
+        with:
+          version: "0.69.3"
+
+      - name: Scan Docker image
+        run: |
+          trivy image \
+            --scanners vuln \
+            --format json \
+            --output trivy-report.json \
+            ecommerce-product-service:${{ github.sha }}
+
+      - name: Apply security policy
+        if: always() && hashFiles('trivy-report.json') != ''
+        run: |
+          bash services/product-service/scripts/check-security-policy.sh trivy-report.json
+
+      - name: Upload Trivy report
+        if: always() && hashFiles('trivy-report.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: product-service-trivy-report
+          path: trivy-report.json
+          retention-days: 30
